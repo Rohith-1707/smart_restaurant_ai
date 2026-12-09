@@ -1,10 +1,12 @@
 import os
+import streamlit as st
 import pandas as pd
 import numpy as np
 import xgboost as xgb
 from sklearn.cluster import KMeans
 from sklearn.preprocessing import StandardScaler
 
+@st.cache_data(show_spinner=False)
 def train_and_forecast(csv_path, target_day, target_slot):
     # 1. Load & Clean POS Data
     df = pd.read_csv(csv_path).dropna(subset=['date', 'day_of_week', 'time_slot', 'item_name', 'quantity_sold'])
