@@ -56,6 +56,4 @@ smart_restaurant_ai/
 
 ---
 
-## 👨‍💻 Author
 
-* **Rohith H M** — Department of Robotics and Artificial Intelligence, Bangalore Institute of Technology (BIT), Bengaluru
