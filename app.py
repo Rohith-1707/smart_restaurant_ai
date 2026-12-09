@@ -12,15 +12,16 @@ st.set_page_config(page_title="TasteBuds • Restaurant", page_icon="🍽️", l
 st.markdown("""
     <style>
     #MainMenu {visibility: hidden;}
-    header {visibility: hidden;}
     footer {visibility: hidden;}
     .stDeployButton {display: none;}
+    [data-testid="stToolbarActions"] {display: none;}  <-- NEW LINE
     .block-container {
         padding-top: 1.5rem;
         padding-bottom: 1.5rem;
     }
     </style>
 """, unsafe_allow_html=True)
+
 
 CSV_PATH = "data/uploaded_sales.csv"
 os.makedirs("data", exist_ok=True)
