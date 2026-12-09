@@ -5,6 +5,10 @@
 An end-to-end **Machine Learning & Web Application** built with **Python, Streamlit, XGBoost, and K-Means Clustering** to forecast shift-wise food demand, reduce kitchen food wastage, and serve live AI-recommended digital menus via scannable table QR codes.
 
 ---
+## access the web page using the below link 
+https://tastebuds-restaurant.streamlit.app/
+
+---
 
 ## 🚀 Core Features
 
@@ -49,11 +53,3 @@ smart_restaurant_ai/
    ```bash
    streamlit run app.py
    ```
-
-3. **Open portals:**
-   * **Admin Dashboard:** `http://localhost:8501`
-   * **Customer QR Menu:** `http://localhost:8501/?view=menu`
-
----
-
-
