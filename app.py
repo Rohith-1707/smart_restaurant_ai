@@ -134,14 +134,19 @@ if page == "🍳 1. Kitchen Prep & Waste Dashboard":
     with c2:
         sel_slot = st.selectbox("Select Shift / Time Slot", ["Morning", "Afternoon", "Evening", "Night"])
 
-    forecast_df = train_and_forecast(CSV_PATH, sel_day, sel_slot)
+        forecast_df = train_and_forecast(CSV_PATH, sel_day, sel_slot)
+
+    # Auto-detect the K-Means action column name from ml_engine.py
+    known_cols = {'item_name', 'category', 'price', 'avg_qty', 'predicted_qty', 'cluster', 'day_of_week', 'time_slot'}
+    action_col = 'prep_action' if 'prep_action' in forecast_df.columns else next((c for c in forecast_df.columns if c not in known_cols), forecast_df.columns[-1])
 
     m1, m2, m3 = st.columns(3)
     m1.metric("Total Expected Plates", int(forecast_df['predicted_qty'].sum()))
-    m2.metric("High-Demand Dishes (Cook More)", int((forecast_df['prep_action'].str.contains("Cook More")).sum()))
-    m3.metric("High Waste Risk (Cook Lowest)", int((forecast_df['prep_action'].str.contains("Cook Lowest")).sum()))
+    m2.metric("High-Demand Dishes (Cook More)", int((forecast_df[action_col].astype(str).str.contains("Cook More", case=False)).sum()))
+    m3.metric("High Waste Risk (Cook Lowest)", int((forecast_df[action_col].astype(str).str.contains("Lowest|On-Order|Reduce", case=False)).sum()))
 
     st.divider()
+
     st.subheader(f"Smart Kitchen Prep Plan: Expected Plates vs. Usual Sales ({sel_day} - {sel_slot})")
     chart_df = forecast_df.rename(columns={
         'predicted_qty': 'Target Prep (AI Forecast)',
@@ -162,20 +167,17 @@ if page == "🍳 1. Kitchen Prep & Waste Dashboard":
     )
     st.plotly_chart(fig, use_container_width=False)
 
-
     st.subheader("📋 Shift Kitchen Preparation Sheet")
-    display_df = forecast_df[['item_name', 'category', 'price', 'avg_qty', 'predicted_qty', 'prep_action']].rename(columns={
+    display_df = forecast_df[['item_name', 'category', 'price', 'avg_qty', 'predicted_qty', action_col]].rename(columns={
         'item_name': 'Dish Name',
         'category': 'Category',
         'price': 'Price (₹)',
         'avg_qty': 'Usual Avg',
         'predicted_qty': 'Target Prep',
-        'prep_action': 'Kitchen Action'
+        action_col: 'Kitchen Action'
     })
     st.dataframe(display_df, use_container_width=True, hide_index=True)
 
-# --- SECTION 2: POS UPLOAD & AUTO-TRAIN ---
-elif page == "🧾 2. POS Upload & Auto-Train XGBoost":
     st.title("🧾 POS Billing Upload & Live AI Retraining")
     st.write("Append new daily/weekly POS sales or log a shift manually to retrain the XGBoost model.")
 
@@ -254,9 +256,14 @@ elif page == "📷 4. Table QR Code Generator":
     st.title("📷 Table QR Code Generator")
     st.write("Print and place this QR code on restaurant tables so customers can view live AI dish recommendations.")
 
-    default_url = f"http://{get_local_ip()}:8501/?view=menu"
+    host = st.context.headers.get("Host", "")
+    if host and "localhost" not in host and "127.0.0.1" not in host:
+        default_url = f"https://{host}/?view=menu"
+    else:
+        default_url = f"http://{get_local_ip()}:8501/?view=menu"
+
     menu_url = st.text_input(
-        "Digital Menu URL (On Streamlit Cloud, paste your about:sanitized link here):",
+        "Live Customer Digital Menu URL:",
         value=default_url
     )
 
@@ -274,4 +281,5 @@ elif page == "📷 4. Table QR Code Generator":
         st.image(byte_im, caption="Scan to Open Live Digital Menu", width=260)
         st.download_button("⬇️ Download QR Code (PNG)", data=byte_im, file_name="table_qr_menu.png", mime="image/png")
     with col_q2:
-        st.info(f"**Direct Customer Menu Link:**\n\n`{menu_url}`\n\nOpen this link in a new browser tab or scan the QR code on your phone to preview the customer experience.")
+        st.success(f"**Working Customer Menu Link:**\n\n[{menu_url}]({menu_url})")
+        st.info("Scan the QR code with your phone camera or click the link above to open the live customer menu.")
