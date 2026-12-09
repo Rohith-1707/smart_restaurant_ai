@@ -1,25 +1,30 @@
+import os
+import socket
+from io import BytesIO
 import streamlit as st
 import pandas as pd
 import plotly.express as px
 import qrcode
-from io import BytesIO
-from datetime import datetime
-import socket
 from ml_engine import train_and_forecast
 
-CSV_PATH = "data/sales_history_2.csv"
-st.set_page_config(page_title="Rohith AI", page_icon="🍽️", layout="wide")
+# Page Config & Clean Webpage Styling
+st.set_page_config(page_title="TasteBuds • Restaurant", page_icon="🍽️", layout="wide")
+st.markdown("""
+    <style>
+    #MainMenu {visibility: hidden;}
+    header {visibility: hidden;}
+    footer {visibility: hidden;}
+    .stDeployButton {display: none;}
+    .block-container {
+        padding-top: 1.5rem;
+        padding-bottom: 1.5rem;
+    }
+    </style>
+""", unsafe_allow_html=True)
 
-def get_current_slot():
-    hour = datetime.now().hour
-    if 5 <= hour < 12:
-        return "Morning"
-    elif 12 <= hour < 16:
-        return "Afternoon"
-    elif 16 <= hour < 20:
-        return "Evening"
-    else:
-        return "Night"
+CSV_PATH = "data/uploaded_sales.csv"
+os.makedirs("data", exist_ok=True)
+os.makedirs("models", exist_ok=True)
 
 def get_local_ip():
     try:
@@ -31,217 +36,242 @@ def get_local_ip():
     except Exception:
         return "localhost"
 
-# Check if opened via QR code (?view=menu)
-query_params = st.query_params
-is_customer_menu = query_params.get("view") == "menu"
-
-# ==============================================================================
-# VIEW 1: CUSTOMER DIGITAL MENU (OPENS WHEN QR CODE IS SCANNED)
-# ==============================================================================
-if is_customer_menu:
-    st.markdown("<h1 style='text-align: center;'>🍽️ The Royal Spice Kitchen</h1>", unsafe_allow_html=True)
-    st.markdown("<p style='text-align: center; color: gray;'>Smart Digital Menu • Powered by Live Kitchen AI</p>", unsafe_allow_html=True)
+# ==========================================
+# VIEW 1: CUSTOMER QR DIGITAL MENU (?view=menu)
+# ==========================================
+if st.query_params.get("view") == "menu":
+    st.markdown("<style>section[data-testid='stSidebar'] {display: none;}</style>", unsafe_allow_html=True)
+    st.markdown("<h1 style='text-align: center;'>🍽️ TasteBuds Royal Kitchen</h1>", unsafe_allow_html=True)
+    st.markdown("<p style='text-align: center; color: gray;'>Live AI-Curated Digital Menu • Freshly Prepared to Order</p>", unsafe_allow_html=True)
     st.divider()
 
-    days_list = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
-    slots_list = ['Morning', 'Afternoon', 'Evening', 'Night']
-    live_day = datetime.now().strftime('%A')
-    live_slot = get_current_slot()
+    if not os.path.exists(CSV_PATH):
+        st.info("👨‍🍳 Our kitchen is currently updating today's live menu. Please check back in a moment!")
+        st.stop()
 
-    with st.expander("🕒 Preview Menu at a Different Day/Time (For Testing)"):
-        c1, c2 = st.columns(2)
-        live_day = c1.selectbox("Day", days_list, index=days_list.index(live_day))
-        live_slot = c2.selectbox("Time Slot", slots_list, index=slots_list.index(live_slot))
+    col_d, col_t = st.columns(2)
+    with col_d:
+        cust_day = st.selectbox("Select Day", ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"])
+    with col_t:
+        cust_slot = st.selectbox("Select Dining Time", ["Morning", "Afternoon", "Evening", "Night"])
 
-    menu_df = train_and_forecast(CSV_PATH, live_day, live_slot)
+    forecast_df = train_and_forecast(CSV_PATH, cust_day, cust_slot)
+    raw_df = pd.read_csv(CSV_PATH)
 
-    # SECTION A: AI RECOMMENDED FOR CURRENT DAY & TIME
-    st.subheader(f"🔥 Chef's Live Recommendations for {live_day} {live_slot}")
-    st.caption("Most loved dishes right now based on time & day trends")
-    top_recs = menu_df.head(3)
+    st.subheader(f"🔥 Chef's Live Recommendations ({cust_day} • {cust_slot})")
+    top_picks = forecast_df.head(3)
     rec_cols = st.columns(3)
-    for idx, (_, row) in enumerate(top_recs.iterrows()):
+    for idx, (_, row) in enumerate(top_picks.iterrows()):
         with rec_cols[idx]:
-            st.success(f"**#{idx+1} {row['item_name']}**\n\n₹{row['price']} • *{row['category']}*")
+            st.success(f"**{row['item_name']}**\n\nCategory: {row['category']}\n\n**₹{int(row['price'])}** • *Most Ordered Now*")
 
     st.divider()
 
-    # SECTION B: SIGNATURE & SPECIALTY DISHES
-    st.subheader("👨‍🍳 House Signature & Specialty Dishes")
-    sig_df = menu_df[menu_df['is_signature'] == True]
+    sig_df = raw_df[raw_df['is_signature'] == True][['item_name', 'category', 'price']].drop_duplicates(subset=['item_name'])
     if not sig_df.empty:
-        sig_cols = st.columns(min(len(sig_df), 4))
+        st.subheader("👨‍🍳 House Signature & Specialty Dishes")
+        sig_cols = st.columns(min(len(sig_df), 3))
         for idx, (_, row) in enumerate(sig_df.iterrows()):
-            with sig_cols[idx % 4]:
-                st.warning(f"**👑 {row['item_name']}**\n\n₹{row['price']} • *{row['category']}*")
-    else:
-        st.write("Ask our server for today's chef specials!")
-
-    st.divider()
-
-    # SECTION C: COMPLETE MENU BY CATEGORY
-    st.subheader("📖 Complete Restaurant Menu")
-    for category, group in menu_df.groupby('category'):
-        st.markdown(f"### {category}")
-        for _, item in group.iterrows():
-            badge = " 👨‍🍳 Signature" if item['is_signature'] else ""
-            col_name, col_price = st.columns([4, 1])
-            col_name.write(f"**{item['item_name']}**{badge}")
-            col_price.write(f"**₹{item['price']}**")
-        st.markdown("---")
-
-# ==============================================================================
-# VIEW 2: RESTAURANT OWNER & KITCHEN MANAGEMENT PORTAL (ADMIN ONLY)
-# ==============================================================================
-else:
-    st.sidebar.title("👨‍🍳 Rohith Restaurant")
-    st.sidebar.caption("Restaurant Operations & Waste Control")
-    page = st.sidebar.radio(
-        "Navigate Section",
-        [
-            "🍳 1. Kitchen Prep & Waste Dashboard",
-            "🧾 2. POS Upload & Auto-Train XGBoost",
-            "👨‍🍳 3. Menu & Signature Dish Manager",
-            "🔗 4. Table QR Code Generator"
-        ]
-    )
-
-    # --- SECTION 1: CLASSIFIED DASHBOARD ---
-    if page == "🍳 1. Kitchen Prep & Waste Dashboard":
-        st.title("📊 Kitchen Prep & Food Wastage Control Dashboard")
-        
-        c1, c2 = st.columns(2)
-        sel_day = c1.selectbox("Select Target Day", ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'])
-        sel_slot = c2.selectbox("Select Shift / Time Slot", ['Morning', 'Afternoon', 'Evening', 'Night'])
-
-        forecast_df = train_and_forecast(CSV_PATH, sel_day, sel_slot)
-
-        cook_more = forecast_df[forecast_df['kitchen_action'].str.contains("Cook More")]
-        cook_lowest = forecast_df[forecast_df['kitchen_action'].str.contains("Cook Lowest")]
-
-        # KPI Metrics Row
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Total Plates to Prep", f"{forecast_df['predicted_qty'].sum()} Plates")
-        m2.metric("🟢 Cook More (Peak Items)", f"{len(cook_more)} Dishes")
-        m3.metric("🔴 Cook Lowest (Waste Risk)", f"{len(cook_lowest)} Dishes")
-        m4.metric("Top Dish This Shift", cook_more.iloc[0]['item_name'] if not cook_more.empty else "N/A")
-
+            with sig_cols[idx % 3]:
+                st.info(f"**{row['item_name']}** ⭐\n\n{row['category']} • **₹{int(row['price'])}**")
         st.divider()
 
-        # Classified Action Columns: Cook More vs Cook Lowest
-        col_high, col_low = st.columns(2)
-        with col_high:
-            st.subheader("🟢 Cook More (Highest Demand)")
-            st.caption("Prepare bulk batches before shift starts")
-            st.dataframe(cook_more[['item_name', 'predicted_qty', 'avg_qty']], use_container_width=True, hide_index=True)
+    st.subheader("📖 Full Menu")
+    full_menu = raw_df[['item_name', 'category', 'price']].drop_duplicates(subset=['item_name'])
+    for cat, group in full_menu.groupby('category'):
+        st.markdown(f"### {cat}")
+        for _, item in group.iterrows():
+            c1, c2 = st.columns([4, 1])
+            c1.write(f"**{item['item_name']}**")
+            c2.write(f"**₹{int(item['price'])}**")
 
-        with col_low:
-            st.subheader("🔴 Cook Lowest / On-Order (Prevent Waste)")
-            st.caption("Do NOT pre-cook in bulk; prepare only when ordered")
-            st.dataframe(cook_lowest[['item_name', 'predicted_qty', 'avg_qty']], use_container_width=True, hide_index=True)
+    st.stop()
 
-        # Interactive Plotly Chart
-        st.subheader(f"📈 Shift Demand Pulse: Today's Target vs. Past Average ({sel_day} - {sel_slot})")
-        fig = px.bar(
-            forecast_df,
-            x='item_name',
-            y=['predicted_qty', 'avg_qty'],
-            barmode='group',
-            labels={'value': 'Plates', 'item_name': 'Dish Name', 'variable': 'Metric'},
-            color_discrete_sequence=['#00CC96', '#636EFA']
-        )
-        st.plotly_chart(fig, use_container_width=True)
+# ==========================================
+# VIEW 2: UPLOAD SCREEN WHEN NO CSV EXISTS YET
+# ==========================================
+if not os.path.exists(CSV_PATH):
+    st.title("🍽️TasteBuds  — Restaurant Kitchen & QR Menu Platform")
+    st.info("📤 Upload your restaurant's POS Sales CSV file below to train the XGBoost & K-Means models and launch your dashboard.")
 
-        # Full Classified Table
-        st.subheader("📋 Complete Shift Prep Classification Table")
-        st.dataframe(
-            forecast_df[['item_name', 'category', 'price', 'avg_qty', 'predicted_qty', 'kitchen_action']],
-            use_container_width=True,
-            hide_index=True
-        )
+    uploaded_init = st.file_uploader("Upload POS Sales CSV", type=["csv"])
+    if uploaded_init is not None:
+        df_init = pd.read_csv(uploaded_init)
+        if 'is_signature' not in df_init.columns:
+            df_init['is_signature'] = False
+        df_init.to_csv(CSV_PATH, index=False)
+        st.rerun()
+    st.stop()
 
-    # --- SECTION 2: POS CSV UPLOAD & AUTO-TRAINING ---
-    elif page == "🧾 2. POS Upload & Auto-Train XGBoost":
-        st.title("🧾 POS Billing Sync & XGBoost Model Retraining")
-        
-        col1, col2 = st.columns(2)
-        with col1:
-            st.subheader("Upload POS Billing CSV")
-            st.info("Required columns: `date`, `day_of_week`, `time_slot`, `item_name`, `price`, `quantity_sold`")
-            uploaded = st.file_uploader("Drop POS Export CSV here", type=["csv"])
-            if uploaded is not None:
-                new_df = pd.read_csv(uploaded)
-                new_df['source'] = 'POS_Upload'
-                existing = pd.read_csv(CSV_PATH)
-                combined = pd.concat([existing, new_df], ignore_index=True)
-                combined.to_csv(CSV_PATH, index=False)
-                
-                with st.spinner("Retraining XGBoost Regressor & K-Means models on new POS data..."):
-                    train_and_forecast(CSV_PATH, "Monday", "Morning")
-                st.success(f"✅ Uploaded {len(new_df)} billing rows and retrained XGBoost model (`models/xgb_restaurant_model.json`)!")
+# ==========================================
+# VIEW 3: FULL RESTAURANT ADMIN DASHBOARD
+# ==========================================
+st.sidebar.title("👨‍🍳 TasteBuds")
 
-        with col2:
-            st.subheader("Manual Shift Entry (No POS System)")
-            with st.form("manual_form"):
-                d_date = st.date_input("Date", datetime.today())
-                d_slot = st.selectbox("Time Slot", ["Morning", "Afternoon", "Evening", "Night"])
-                d_item = st.text_input("Dish Name", "Masala Dosa")
-                d_cat = st.selectbox("Category", ["South Indian Tiffin", "Main Course", "Starters & Snacks", "Breads", "Beverages", "Desserts"])
-                d_price = st.number_input("Price (₹)", min_value=5, value=85)
-                d_qty = st.number_input("Quantity Sold", min_value=0, value=30)
-                d_sig = st.checkbox("Mark as Signature / Specialty Dish")
-                if st.form_submit_button("Save & Retrain Model"):
-                    row = pd.DataFrame([[
-                        d_date.strftime('%Y-%m-%d'), d_date.strftime('%A'), d_slot, d_item, d_cat, d_price, d_qty, d_sig, 'Manual_Entry'
-                    ]], columns=['date', 'day_of_week', 'time_slot', 'item_name', 'category', 'price', 'quantity_sold', 'is_signature', 'source'])
-                    existing = pd.read_csv(CSV_PATH)
-                    pd.concat([existing, row], ignore_index=True).to_csv(CSV_PATH, index=False)
-                    train_and_forecast(CSV_PATH, d_date.strftime('%A'), d_slot)
-                    st.success(f"✅ Saved {d_qty}x {d_item} and updated XGBoost model!")
+page = st.sidebar.radio(
+    "Navigate Section",
+    [
+        "🍳 1. Kitchen Prep & Waste Dashboard",
+        "🧾 2. POS Upload & Auto-Train XGBoost",
+        "👨‍🍳 3. Menu & Signature Dish Manager",
+        "📷 4. Table QR Code Generator"
+    ]
+)
 
-        # --- SECTION 3: SIGNATURE DISH MANAGER ---
-    elif page == "👨‍🍳 3. Menu & Signature Dish Manager":
-        st.title("👨‍🍳 Signature & Specialty Dish Manager")
-        st.caption("Select which items appear in the 'House Signature & Specialty' section on the Customer QR Menu.")
+st.sidebar.divider()
+if st.sidebar.button("🗑️ Upload New / Reset CSV"):
+    if os.path.exists(CSV_PATH):
+        os.remove(CSV_PATH)
+    st.rerun()
 
-        df = pd.read_csv(CSV_PATH)
-        unique_items = df[['item_name', 'category', 'price', 'is_signature']].drop_duplicates(subset=['item_name'], keep='last')
+# --- SECTION 1: KITCHEN PREP & WASTE DASHBOARD ---
+if page == "🍳 1. Kitchen Prep & Waste Dashboard":
+    st.title("🍳 Smart Kitchen Prep & Food Wastage Control")
 
-        edited_df = st.data_editor(
-            unique_items,
-            column_config={"is_signature": st.column_config.CheckboxColumn("Signature Dish 👨‍🍳")},
-            disabled=["item_name", "category", "price"],
-            hide_index=True,
-            use_container_width=True
-        )
-        if st.button("Save Signature Dishes"):
-            sig_map = dict(zip(edited_df['item_name'], edited_df['is_signature']))
-            df['is_signature'] = df['item_name'].map(sig_map)
-            df.to_csv(CSV_PATH, index=False)
-            st.success("✅ Updated Signature Dishes! The QR Customer Menu will reflect this immediately.")
+    c1, c2 = st.columns(2)
+    with c1:
+        sel_day = st.selectbox("Select Target Day", ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"])
+    with c2:
+        sel_slot = st.selectbox("Select Shift / Time Slot", ["Morning", "Afternoon", "Evening", "Night"])
 
-    # --- SECTION 4: QR CODE GENERATOR ---
-    elif page == "🔗 4. Table QR Code Generator":
-        st.title("🔗 Table QR Code for Customer Digital Menu")
-        st.write("Print and place this QR code on restaurant tables. Scanning it opens only the Customer Digital Menu with live Day/Time AI Recommendations and Signature Dishes.")
+    forecast_df = train_and_forecast(CSV_PATH, sel_day, sel_slot)
 
-        local_ip = get_local_ip()
-        menu_url = f"http://{local_ip}:8501/?view=menu"
-        localhost_url = "http://localhost:8501/?view=menu"
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Total Expected Plates", int(forecast_df['predicted_qty'].sum()))
+    m2.metric("High-Demand Dishes (Cook More)", int((forecast_df['prep_action'].str.contains("Cook More")).sum()))
+    m3.metric("High Waste Risk (Cook Lowest)", int((forecast_df['prep_action'].str.contains("Cook Lowest")).sum()))
 
-        qr = qrcode.QRCode(version=1, box_size=10, border=4)
-        qr.add_data(menu_url)
-        qr.make(fit=True)
-        img = qr.make_image(fill_color="black", back_color="white")
-        buf = BytesIO()
-        img.save(buf, format="PNG")
+    st.divider()
+    st.subheader(f"Smart Kitchen Prep Plan: Expected Plates vs. Usual Sales ({sel_day} - {sel_slot})")
+    chart_df = forecast_df.rename(columns={
+        'predicted_qty': 'Target Prep (AI Forecast)',
+        'avg_qty': 'Usual Past Average'
+    })
+    fig = px.bar(
+        chart_df,
+        x='item_name',
+        y=['Target Prep (AI Forecast)', 'Usual Past Average'],
+        barmode='group',
+        labels={'value': 'Plates', 'item_name': 'Dish Name', 'variable': 'Legend'},
+        color_discrete_sequence=['#00CC96', '#636EFA']
+    )
+    fig.update_layout(
+        xaxis_tickangle=-45,
+        width=max(900, len(chart_df) * 45),
+        height=480
+    )
+    st.plotly_chart(fig, use_container_width=False)
 
-        c1, c2 = st.columns([1, 2])
-        with c1:
-            st.image(buf.getvalue(), caption="Scan with Phone Camera (Same Wi-Fi)", width=260)
-            st.download_button("⬇️ Download QR Code PNG", data=buf.getvalue(), file_name="restaurant_menu_qr.png", mime="image/png")
-        with c2:
-            st.subheader("How to Test Right Now:")
-            st.markdown(f"1. **On your PC Browser:** Click here to open the live QR Menu view → [**Open Customer QR Menu**]({localhost_url})")
-            st.markdown(f"2. **On your Mobile Phone:** Connect your phone to the **same Wi-Fi** as your laptop and scan the QR code on the left (`{menu_url}`).")
-            st.markdown("3. Notice that customers **cannot** see your Kitchen Prep, Food Waste, or POS Upload sections!")
+
+    st.subheader("📋 Shift Kitchen Preparation Sheet")
+    display_df = forecast_df[['item_name', 'category', 'price', 'avg_qty', 'predicted_qty', 'prep_action']].rename(columns={
+        'item_name': 'Dish Name',
+        'category': 'Category',
+        'price': 'Price (₹)',
+        'avg_qty': 'Usual Avg',
+        'predicted_qty': 'Target Prep',
+        'prep_action': 'Kitchen Action'
+    })
+    st.dataframe(display_df, use_container_width=True, hide_index=True)
+
+# --- SECTION 2: POS UPLOAD & AUTO-TRAIN ---
+elif page == "🧾 2. POS Upload & Auto-Train XGBoost":
+    st.title("🧾 POS Billing Upload & Live AI Retraining")
+    st.write("Append new daily/weekly POS sales or log a shift manually to retrain the XGBoost model.")
+
+    uploaded_file = st.file_uploader("Upload Additional POS Sales CSV", type=["csv"])
+    if uploaded_file is not None:
+        new_df = pd.read_csv(uploaded_file)
+        if 'is_signature' not in new_df.columns:
+            new_df['is_signature'] = False
+        old_df = pd.read_csv(CSV_PATH)
+        combined_df = pd.concat([old_df, new_df], ignore_index=True)
+        combined_df.to_csv(CSV_PATH, index=False)
+        with st.spinner("Retraining XGBoost & K-Means models..."):
+            train_and_forecast(CSV_PATH, "Monday", "Morning")
+        st.success(f"✅ Appended {len(new_df)} records and retrained the AI model!")
+
+    st.divider()
+    st.subheader("✍️ Quick Manual Shift Entry")
+    raw_df = pd.read_csv(CSV_PATH)
+    with st.form("manual_entry"):
+        mc1, mc2, mc3 = st.columns(3)
+        m_date = mc1.date_input("Date")
+        m_day = mc2.selectbox("Day", ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"])
+        m_slot = mc3.selectbox("Time Slot", ["Morning", "Afternoon", "Evening", "Night"])
+
+        mc4, mc5, mc6 = st.columns(3)
+        m_item = mc4.selectbox("Dish Name", sorted(raw_df['item_name'].unique()))
+        item_info = raw_df[raw_df['item_name'] == m_item].iloc[0]
+        m_qty = mc5.number_input("Plates Sold", min_value=1, max_value=500, value=25)
+        mc6.text_input("Category", value=item_info['category'], disabled=True)
+
+        if st.form_submit_button("Save Entry & Retrain AI"):
+            new_row = pd.DataFrame([{
+                'date': str(m_date),
+                'day_of_week': m_day,
+                'time_slot': m_slot,
+                'item_name': m_item,
+                'category': item_info['category'],
+                'price': item_info['price'],
+                'quantity_sold': m_qty,
+                'is_signature': item_info['is_signature']
+            }])
+            pd.concat([raw_df, new_row], ignore_index=True).to_csv(CSV_PATH, index=False)
+            train_and_forecast(CSV_PATH, m_day, m_slot)
+            st.success("✅ Shift record saved and XGBoost model updated!")
+
+# --- SECTION 3: MENU & SIGNATURE DISH MANAGER ---
+elif page == "👨‍🍳 3. Menu & Signature Dish Manager":
+    st.title("👨‍🍳 Menu & House Signature Dish Manager")
+    st.write("Select which dishes should be highlighted as **House Signature Specials** on the Customer QR Menu.")
+
+    raw_df = pd.read_csv(CSV_PATH)
+    menu_items = raw_df[['item_name', 'category', 'price', 'is_signature']].drop_duplicates(subset=['item_name']).reset_index(drop=True)
+
+    edited_menu = st.data_editor(
+        menu_items,
+        column_config={
+            "item_name": st.column_config.TextColumn("Dish Name", disabled=True),
+            "category": st.column_config.TextColumn("Category", disabled=True),
+            "price": st.column_config.NumberColumn("Price (₹)", format="₹%d"),
+            "is_signature": st.column_config.CheckboxColumn("House Signature Dish ⭐")
+        },
+        use_container_width=True,
+        hide_index=True
+    )
+
+    if st.button("💾 Save Menu & Signature Updates"):
+        sig_map = dict(zip(edited_menu['item_name'], edited_menu['is_signature']))
+        price_map = dict(zip(edited_menu['item_name'], edited_menu['price']))
+        raw_df['is_signature'] = raw_df['item_name'].map(sig_map)
+        raw_df['price'] = raw_df['item_name'].map(price_map)
+        raw_df.to_csv(CSV_PATH, index=False)
+        st.success("✅ Menu & Signature Dishes updated! Changes are live on the Customer QR Menu.")
+
+# --- SECTION 4: TABLE QR CODE GENERATOR ---
+elif page == "📷 4. Table QR Code Generator":
+    st.title("📷 Table QR Code Generator")
+    st.write("Print and place this QR code on restaurant tables so customers can view live AI dish recommendations.")
+
+    default_url = f"http://{get_local_ip()}:8501/?view=menu"
+    menu_url = st.text_input(
+        "Digital Menu URL (On Streamlit Cloud, paste your about:sanitized link here):",
+        value=default_url
+    )
+
+    qr = qrcode.QRCode(version=1, box_size=10, border=4)
+    qr.add_data(menu_url)
+    qr.make(fit=True)
+    img = qr.make_image(fill_color="black", back_color="white")
+
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    byte_im = buf.getvalue()
+
+    col_q1, col_q2 = st.columns([1, 2])
+    with col_q1:
+        st.image(byte_im, caption="Scan to Open Live Digital Menu", width=260)
+        st.download_button("⬇️ Download QR Code (PNG)", data=byte_im, file_name="table_qr_menu.png", mime="image/png")
+    with col_q2:
+        st.info(f"**Direct Customer Menu Link:**\n\n`{menu_url}`\n\nOpen this link in a new browser tab or scan the QR code on your phone to preview the customer experience.")
