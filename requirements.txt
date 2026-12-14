@@ -6,3 +6,4 @@ xgboost
 plotly
 qrcode
 pillow
+mlxtend
