@@ -1,5 +1,7 @@
 import os
 import socket
+import uuid
+from datetime import datetime
 from io import BytesIO
 
 import pandas as pd
@@ -37,6 +39,7 @@ st.markdown("""
 
 CSV_PATH = "data/uploaded_sales.csv"
 UPLOADED_TX_PATH = "data/uploaded_transactions.csv"
+ORDER_FILE = "data/customer_orders.csv"
 os.makedirs("data", exist_ok=True)
 os.makedirs("models", exist_ok=True)
 
@@ -106,6 +109,14 @@ if st.query_params.get("view") == "menu":
         rules = load_menu_rules()
         st.session_state.setdefault("qr_cart", [])
 
+        if st.session_state.get("qr_last_order"):
+            st.success("🎉 Order placed successfully!")
+            st.subheader(f"Main Order ID: {st.session_state['qr_last_order']}")
+            st.info("Your order has been sent for preparation.")
+            if st.button("Start New Order"):
+                del st.session_state["qr_last_order"]
+                st.rerun()
+
         st.subheader(f"🔥 Chef's Live Recommendations ({day} • {slot})")
         picks = forecast.head(3)
         cols = st.columns(max(1, min(len(picks), 3)))
@@ -166,6 +177,73 @@ if st.query_params.get("view") == "menu":
                         st.session_state["qr_cart"].append(dish_name)
                         st.rerun()
 
+            # -------- CHECKOUT SECTION --------
+            st.divider()
+            st.subheader("🧾 Proceed to Checkout")
+
+            order_summary = pd.Series(cart_items).value_counts()
+
+            with st.expander("Review Your Order", expanded=True):
+                for sub_idx, (dish, quantity) in enumerate(order_summary.items(), start=1):
+                    price = float(price_map.get(dish, 0))
+                    st.write(f"**Sub-Order #{sub_idx}:** {dish} × {quantity} = ₹{price * quantity:.2f}")
+
+                st.markdown(f"### Main Order Total: ₹{cart_total:.2f}")
+
+            with st.form("checkout_form"):
+                customer_name = st.text_input("Customer Name")
+                customer_phone = st.text_input("Mobile Number")
+                table_number = st.text_input("Table Number")
+
+                payment = st.selectbox(
+                    "Payment Method",
+                    ["Pay at Counter", "UPI at Counter"]
+                )
+
+                place_order = st.form_submit_button(
+                    "Proceed & Place Order",
+                    type="primary",
+                    use_container_width=True
+                )
+
+                if place_order:
+                    if not customer_name.strip():
+                        st.error("Enter customer name.")
+                    elif not customer_phone.isdigit() or len(customer_phone) != 10:
+                        st.error("Enter a valid 10-digit mobile number.")
+                    else:
+                        main_order_id = "ORD-" + uuid.uuid4().hex[:8].upper()
+                        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        records = []
+
+                        for sub_idx, (dish, quantity) in enumerate(order_summary.items(), start=1):
+                            price = float(price_map.get(dish, 0))
+                            records.append({
+                                "Order ID": main_order_id,
+                                "Sub Order": f"{main_order_id}-{sub_idx}",
+                                "Customer": customer_name,
+                                "Phone": customer_phone,
+                                "Table": table_number,
+                                "Dish": dish,
+                                "Quantity": int(quantity),
+                                "Price": price,
+                                "Sub Total": price * int(quantity),
+                                "Order Total": float(cart_total),
+                                "Payment": payment,
+                                "Time": now_str,
+                                "Status": "Pending"
+                            })
+
+                        new_orders = pd.DataFrame(records)
+                        if os.path.exists(ORDER_FILE):
+                            new_orders.to_csv(ORDER_FILE, mode="a", header=False, index=False)
+                        else:
+                            new_orders.to_csv(ORDER_FILE, index=False)
+
+                        st.session_state["qr_last_order"] = main_order_id
+                        st.session_state["qr_cart"] = []
+                        st.rerun()
+
             if st.button("🗑️ Clear Cart", key="clear_qr_cart"):
                 st.session_state["qr_cart"] = []
                 st.rerun()
@@ -214,6 +292,7 @@ page = st.sidebar.radio("Navigate Section", [
     "👨‍🍳 3. Menu & Signature Dish Manager",
     "📷 4. Table QR Code Generator",
     "🔗 5. Combo & Pairing Insights",
+    "🛎️ 6. Live Customer Orders",
 ])
 
 if st.sidebar.button("🗑️ Upload New / Reset CSV"):
@@ -339,7 +418,6 @@ elif page.startswith("🧾 2."):
             if os.path.exists(TRANSACTIONS_PATH):
                 compute_and_cache_rules(TRANSACTIONS_PATH, RULES_CACHE_PATH)
             st.rerun()
-
 
 
 # -------------------- SECTION 3: MENU MANAGER --------------------
@@ -493,7 +571,6 @@ elif page.startswith("🔗 5."):
         fig_bar.update_layout(height=420)
         st.plotly_chart(fig_bar, use_container_width=True)
 
-    # Dish-to-dish Lift Heatmap (top 15 dishes by frequency)
     if not matrix.empty:
         top_dishes = matrix.sum(axis=0).sort_values(ascending=False).head(15).index.tolist()
         heat_df = pd.DataFrame(1.0, index=top_dishes, columns=top_dishes)
@@ -584,3 +661,63 @@ elif page.startswith("🔗 5."):
                     use_container_width=True,
                     hide_index=True,
                 )
+
+
+# -------------------- SECTION 6: LIVE CUSTOMER ORDERS --------------------
+elif page.startswith("🛎️ 6."):
+    st.title("🛎️ Live Customer QR Orders")
+    if not os.path.exists(ORDER_FILE):
+        st.info("No customer orders placed yet via the QR menu.")
+    else:
+        orders_df = pd.read_csv(ORDER_FILE)
+        if orders_df.empty:
+            st.info("The customer order sheet is currently empty.")
+        else:
+            total_col = "Sub Total" if "Sub Total" in orders_df.columns else "Total"
+            o1, o2, o3 = st.columns(3)
+            o1.metric("Main Orders", int(orders_df["Order ID"].nunique()))
+            o2.metric("Pending Sub-Items", int((orders_df["Status"] == "Pending").sum()))
+            o3.metric("Total Revenue", f"₹{orders_df[total_col].sum():,.2f}")
+
+            st.divider()
+            status_filter = st.selectbox("Filter by Status", ["All", "Pending", "Preparing", "Served", "Cancelled"])
+            view_df = orders_df if status_filter == "All" else orders_df[orders_df["Status"] == status_filter]
+
+            st.subheader("📦 Grouped Main Orders & Sub-Items")
+            for main_id, group in view_df.groupby("Order ID", sort=False):
+                first = group.iloc[0]
+                order_tot = group["Order Total"].iloc[0] if "Order Total" in group.columns else group[total_col].sum()
+                with st.expander(f"Main Order: {main_id} • {first['Customer']} (Phone: {first['Phone']} • Table: {first['Table'] or 'N/A'}) — ₹{float(order_tot):.2f}"):
+                    sub_cols = [c for c in ["Sub Order", "Dish", "Quantity", "Price", "Sub Total", "Payment", "Time", "Status"] if c in group.columns]
+                    st.dataframe(group[sub_cols], use_container_width=True, hide_index=True)
+
+            st.divider()
+            st.subheader("📋 Full Order Sheet & Status Manager")
+            edited_orders = st.data_editor(
+                view_df,
+                column_config={
+                    "Status": st.column_config.SelectboxColumn("Status", options=["Pending", "Preparing", "Served", "Cancelled"], required=True),
+                },
+                disabled=[c for c in orders_df.columns if c != "Status"],
+                use_container_width=True,
+                hide_index=True,
+            )
+
+            col_save, col_dl, col_clear = st.columns(3)
+            if col_save.button("💾 Save Order Statuses", use_container_width=True):
+                orders_df.update(edited_orders)
+                orders_df.to_csv(ORDER_FILE, index=False)
+                st.success("Order statuses updated.")
+                st.rerun()
+
+            col_dl.download_button(
+                "⬇️ Download Orders Sheet (CSV)",
+                orders_df.to_csv(index=False).encode("utf-8"),
+                file_name=f"customer_orders_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+
+            if col_clear.button("🗑️ Clear All Orders", use_container_width=True):
+                os.remove(ORDER_FILE)
+                st.rerun()
